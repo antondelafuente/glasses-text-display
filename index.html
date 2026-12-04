@@ -24,25 +24,18 @@ p{margin:0;font:500 7.5vw/1.2 system-ui,sans-serif;overflow-wrap:anywhere;white-
     const aes = await crypto.subtle.importKey('raw', bytes(key), 'AES-GCM', false, ['decrypt']);
     const pub = await crypto.subtle.importKey('jwk',{kty:'EC',crv:'P-256',x,y},{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
     let last;
-    async function refresh() {
+    const stream = new EventSource('https://ntfy.sh/'+encodeURIComponent(topic)+'/sse?since=latest');
+    stream.onmessage = async function (event) {
       try {
-        const r = await fetch('https://ntfy.sh/'+encodeURIComponent(topic)+'/json?poll=1&since=latest',{cache:'no-store'});
-        if (!r.ok) throw new Error('Relay offline.');
-        const line = (await r.text()).trim().split('\n').pop();
-        if (line) {
-          const event = JSON.parse(line);
-          if (last !== event.id) {
-            const [signature,payload] = event.message.split('.').map(bytes);
-            if (!await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},pub,signature,payload)) throw new Error('Invalid update.');
-            const plain = await crypto.subtle.decrypt({name:'AES-GCM',iv:payload.slice(0,12)},aes,payload.slice(12));
-            screen.textContent = new TextDecoder().decode(plain);
-            last = event.id;
-          }
-        }
-      } catch { if (!last) screen.textContent = 'Waiting for the relay.'; }
-      setTimeout(refresh, 2500);
-    }
-    refresh();
+        const update = JSON.parse(event.data);
+        if (last === update.id) return;
+        const [signature,payload] = update.message.split('.').map(bytes);
+        if (!await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},pub,signature,payload)) return;
+        const plain = await crypto.subtle.decrypt({name:'AES-GCM',iv:payload.slice(0,12)},aes,payload.slice(12));
+        screen.textContent = new TextDecoder().decode(plain);
+        last = update.id;
+      } catch { if (!last) screen.textContent = 'Waiting for an update.'; }
+    };
   } catch (e) { screen.textContent=e.message; }
 })();
 </script></body></html>
